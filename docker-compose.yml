@@ -1,0 +1,68 @@
+# Local n8n + Postgres/pgvector for the knowledge assistant.
+# Sandbox only: basic auth, no HTTPS, no reverse proxy.
+# Enable pgvector once: docker compose exec db psql -U $POSTGRES_USER -d $POSTGRES_DB -c "CREATE EXTENSION IF NOT EXISTS vector"
+
+services:
+  n8n:
+    image: n8nio/n8n:${N8N_VERSION:-2.42.3}
+    container_name: n8n-asistente
+    restart: unless-stopped
+    ports:
+      - "5679:5678"
+    environment:
+      - GENERIC_TIMEZONE=${TZ:-America/Bogota}
+      - TZ=${TZ:-America/Bogota}
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:?set N8N_ENCRYPTION_KEY in .env}
+      # Public URLs n8n shows for forms/webhooks; host port is 5679, not the internal 5678.
+      # Replace with a tunnel URL if a channel needs an inbound webhook.
+      - WEBHOOK_URL=${WEBHOOK_URL:-http://localhost:5679/}
+      - N8N_EDITOR_BASE_URL=${WEBHOOK_URL:-http://localhost:5679/}
+      # Secrets live in n8n credentials (encrypted), not in env vars.
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=true
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=db
+      - DB_POSTGRESDB_DATABASE=${POSTGRES_DB:-asistente}
+      - DB_POSTGRESDB_USER=${POSTGRES_USER:-asistente}
+      - DB_POSTGRESDB_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      - EXECUTIONS_DATA_PRUNE=true
+      - EXECUTIONS_DATA_MAX_AGE=168
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_VERSION_NOTIFICATIONS_ENABLED=false
+    volumes:
+      - n8n_asistente_data:/home/node/.n8n
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - asistente_net
+
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: db-asistente
+    restart: unless-stopped
+    # Bound to localhost only: the DW-adjacent data never leaves this machine.
+    ports:
+      - "127.0.0.1:5433:5432"
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB:-asistente}
+      - POSTGRES_USER=${POSTGRES_USER:-asistente}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db_asistente_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - asistente_net
+
+networks:
+  asistente_net:
+    name: asistente_net
+
+volumes:
+  n8n_asistente_data:
+    name: n8n_asistente_data
+  db_asistente_data:
+    name: db_asistente_data
